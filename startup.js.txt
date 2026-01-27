@@ -1,0 +1,113 @@
+/**
+ * @file startup.js
+ * @version 5.1
+ * @description SYSTEM BOOTSTRAPPER
+ * * Launches dashboard grid.
+ * * DIAGNOSTICS: Now reports exact failure causes (RAM/File/Syntax).
+ * * @date 2026-01-27
+ */
+
+/** @param {NS} ns **/
+export async function main(ns) {
+    ns.disableLog("ALL");
+    ns.killall("home", true);
+    ns.clearLog();
+    ns.tail();
+    
+    // --- LAYOUT CONFIGURATION ---
+    const modules = [
+        // COLUMN 1: COMMAND
+        { name: "hydra.js",      x: 10,   y: 10,  w: 615, h: 600 },
+        
+        // COLUMN 2: MANAGEMENT STACK
+        { name: "manager.js",    x: 635,  y: 10,  w: 500, h: 380 },
+        { name: "darkweb.js",    x: 635,  y: 400, w: 500, h: 340 },
+        { name: "pserv.js",      x: 635,  y: 750, w: 500, h: 320 },
+        
+        // COLUMN 3: RECON & OPS
+        { name: "scanner.js",    x: 1145, y: 10,  w: 615, h: 550 },
+        { name: "contractor.js", x: 1145, y: 570, w: 500, h: 300 } 
+    ];
+
+    ns.print("=================================================");
+    ns.print("          HYDRA BOTNET: SYSTEM STARTUP           ");
+    ns.print("=================================================");
+    ns.print(sprintf(ns, " %-15s | %-10s | %-20s", "MODULE", "STATUS", "DIAGNOSTICS"));
+    ns.print("-------------------------------------------------");
+
+    for (let mod of modules) {
+        // --- PRE-FLIGHT CHECKS ---
+        let status = "PENDING";
+        let diag = "";
+        let pid = 0;
+
+        // 1. Check File Existence
+        if (!ns.fileExists(mod.name)) {
+            status = "MISSING";
+            diag = "File not found";
+        } 
+        // 2. Check RAM
+        else {
+            let cost = ns.getScriptRam(mod.name);
+            let free = ns.getServerMaxRam("home") - ns.getServerUsedRam("home");
+            
+            // Note: We subtract the cost of this startup script running? 
+            // No, getUsedRam includes it.
+            
+            if (cost > free) {
+                status = "SKIPPED";
+                diag = `Low RAM (Need ${ns.formatRam(cost)})`;
+            } else {
+                // 3. Attempt Launch
+                pid = ns.run(mod.name);
+                if (pid !== 0) {
+                    status = "ONLINE";
+                    diag = `PID: ${pid}`;
+                } else {
+                    status = "ERROR";
+                    diag = "Syntax/Runtime Error";
+                }
+            }
+        }
+
+        // --- REPORTING ---
+        let color = (status === "ONLINE") ? "✅" : "❌";
+        
+        // Print to Terminal (Detailed)
+        if (status === "ONLINE") {
+            ns.tprint(`${color} ${mod.name} launched successfully. (PID: ${pid})`);
+            
+            // Arrange Window
+            await ns.sleep(150); 
+            ns.ui.moveTail(mod.x, mod.y, pid);
+            ns.ui.resizeTail(mod.w, mod.h, pid);
+        } else {
+            ns.tprint(`${color} ${mod.name} FAILED: ${diag}`);
+        }
+
+        // Print to Log (Table)
+        ns.print(sprintf(ns, " %-15s | %-10s | %s", mod.name, status, diag));
+        
+        await ns.sleep(100);
+    }
+
+    ns.print("=================================================");
+    ns.tprint("----------------------------------------");
+    ns.tprint("SYSTEM STARTUP COMPLETE.");
+}
+
+/**
+ * Basic formatting helper since sprintf is not global
+ */
+function sprintf(ns, format, ...args) {
+    // Simple padder since we don't have full sprintf lib here
+    // Usage: %-10s (Left pad 10), %10s (Right pad 10)
+    let i = 0;
+    return format.replace(/%(-)?(\d+)s/g, (match, sign, num) => {
+        let arg = String(args[i++]);
+        let padding = Number(num) - arg.length;
+        if (padding < 0) padding = 0;
+        let space = " ".repeat(padding);
+        return sign ? arg + space : space + arg;
+    }).replace(/%s/g, () => String(args[i++]));
+}

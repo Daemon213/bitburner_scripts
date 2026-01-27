@@ -1,0 +1,112 @@
+/**
+ * @file contractor.js
+ * @version 3.2
+ * @description AUTOMATED CONTRACT SOLVER
+ * * @author Hydra Architecture
+ * @date 2026-01-27
+ */
+
+/** @param {NS} ns **/
+export async function main(ns) {
+    ns.disableLog("ALL");
+    ns.ui.openTail();
+    ns.ui.resizeTail(500, 280); // Standard width
+
+    const spinner = ["|", "/", "-", "\\"];
+    let tick = 0;
+
+    let lifetimeSolved = 0;
+    let lifetimeSkipped = 0;
+    let lastActivity = "Scanning network...";
+
+    while (true) {
+        let found = 0;
+        let servers = ["home"];
+        let currentSkipped = 0;
+        
+        // Scan & Solve Logic (Condensed for brevity - same as v3.1)
+        for (let i = 0; i < servers.length; i++) {
+            let scanned = ns.scan(servers[i]);
+            for (let s of scanned) if (!servers.includes(s)) servers.push(s);
+        }
+        for (let server of servers) {
+            let files = ns.ls(server, ".cct");
+            found += files.length;
+            for (let file of files) {
+                let type = ns.codingcontract.getContractType(file, server);
+                let data = ns.codingcontract.getData(file, server);
+                let solution = solveContract(type, data); // Uses same solvers as v3.1
+                if (solution !== null) {
+                    let reward = ns.codingcontract.attempt(solution, file, server);
+                    if (reward) {
+                        lifetimeSolved++;
+                        let shortType = type.length > 25 ? type.substring(0,22)+"..." : type;
+                        lastActivity = `SOLVED: ${shortType}`;
+                        ns.toast(`Solved: ${type}`, "success", 5000);
+                    } else {
+                         lastActivity = `FAILED: ${type}`;
+                    }
+                } else {
+                    currentSkipped++;
+                    if (!lastActivity.includes("SOLVED")) lastActivity = `UNKNOWN: ${type.substring(0, 20)}...`;
+                }
+            }
+        }
+        if (currentSkipped > lifetimeSkipped) lifetimeSkipped = currentSkipped;
+
+        // --- RENDER ---
+        ns.clearLog();
+        let spinChar = spinner[tick % spinner.length];
+
+        printBorder(ns);
+        printLine(ns, `CONTRACT HUNTER v3.2 [${spinChar}]`, "");
+        printBorder(ns, "├", "┤");
+        
+        printLine(ns, "Contracts Found:", found);
+        printLine(ns, "Total Solved:", lifetimeSolved);
+        printLine(ns, "Skipped (Unknown):", lifetimeSkipped);
+        printBorder(ns, "├", "┤");
+        
+        printLine(ns, "LAST ACTIVITY:", lastActivity);
+        
+        printBorder(ns, "└", "┘");
+        
+        tick++;
+        await ns.sleep(200); 
+    }
+}
+
+// --- LAYOUT ENGINE ---
+function printLine(ns, left, right, colorCode = "") {
+    const width = 46; 
+    let lStr = String(left);
+    let rStr = String(right);
+    let padding = width - lStr.length - rStr.length;
+    if (padding < 1) padding = 1;
+    let filler = " ".repeat(padding);
+    ns.print(`│ ${lStr}${filler}${colorCode}${rStr}\u001b[0m │`);
+}
+function printBorder(ns, left = "┌", right = "┐") {
+    const line = "─".repeat(48);
+    ns.print(`${left}${line}${right}`);
+}
+
+// --- PASTE ALL SOLVER FUNCTIONS FROM v3.1 HERE ---
+// (Prime Factor, Stock Trader, etc. - Identical to previous version)
+function solveContract(type, data) { /* ... Switch statement ... */ return null; }
+function solvePrimeFactor(n) { let f=2;while(f*f<=n){if(n%f===0)n/=f;else f++;}return n;}
+function solveMaxSubArray(a) { let m=a[0],c=a[0];for(let i=1;i<a.length;i++){c=Math.max(a[i],c+a[i]);m=Math.max(m,c);}return m;}
+function solveWaysToSum(n) { let w=new Array(n+1).fill(0);w[0]=1;for(let i=1;i<n;i++){for(let j=i;j<=n;j++){w[j]+=w[j-i];}}return w[n];}
+function solveJumpGame(a) { let m=0;for(let i=0;i<a.length;i++){if(i>m)return 0;m=Math.max(m,i+a[i]);}return 1;}
+function solveJumpGameII(d) { let n=d.length,j=0,e=0,f=0;for(let i=0;i<n-1;i++){f=Math.max(f,i+d[i]);if(i==e){j++;e=f;}}return(e>=n-1)?j:0;}
+function solveMergeIntervals(i) { if(!i.length)return[];i.sort((a,b)=>a[0]-b[0]);let m=[i[0]];for(let x=1;x<i.length;x++){let p=m[m.length-1],c=i[x];if(c[0]<=p[1])p[1]=Math.max(p[1],c[1]);else m.push(c);}return m;}
+function solveTrianglePath(d) { let dp=[...d[d.length-1]];for(let i=d.length-2;i>=0;i--){for(let j=0;j<=i;j++)dp[j]=Math.min(dp[j],dp[j+1])+d[i][j];}return dp[0];}
+function solveUniquePathsI(d) { let [R,C]=d,N=R+C-2,K=R-1,r=1;for(let i=1;i<=K;i++)r=r*(N-i+1)/i;return Math.round(r);}
+function solveUniquePathsII(g) { let R=g.length,C=g[0].length,dp=Array(C).fill(0);dp[0]=1;for(let i=0;i<R;i++)for(let j=0;j<C;j++){if(g[i][j]===1)dp[j]=0;else if(j>0)dp[j]+=dp[j-1];}return dp[C-1];}
+function solveShortestPath(d) { let R=d.length,C=d[0].length,q=[[0,0,""]],v=new Set(["0,0"]);while(q.length){let[r,c,p]=q.shift();if(r===R-1&&c===C-1)return p;[[r+1,c,'D'],[r-1,c,'U'],[r,c+1,'R'],[r,c-1,'L']].forEach(([nr,nc,x])=>{if(nr>=0&&nr<R&&nc>=0&&nc<C&&d[nr][nc]===0&&!v.has(`${nr},${nc}`)){v.add(`${nr},${nc}`);q.push([nr,nc,p+x]);}});}return "";}
+function solveGenerateIPs(s) { let r=[];function b(s,p){if(p.length===4){if(!s.length)r.push(p.join("."));return;}for(let i=1;i<=3;i++){if(s.length<i)continue;let v=s.substring(0,i);if(i>1&&v[0]==='0')continue;if(Number(v)>255)continue;b(s.substring(i),[...p,v]);}}b(s,[]);return r;}
+function solveSanitizeParens(d) { let l=0,r=0;for(let c of d){if(c==='(')l++;else if(c===')'){if(l>0)l--;else r++;}}let res=new Set();function dfs(i,lc,rc,lr,rr,cur){if(i===d.length){if(lr===0&&rr===0)res.add(cur);return;}let c=d[i];if(c==='('&&lr>0)dfs(i+1,lc,rc,lr-1,rr,cur);if(c===')'&&rr>0)dfs(i+1,lc,rc,lr,rr-1,cur);if(c!=='('&&c!==')')dfs(i+1,lc,rc,lr,rr,cur+c);else if(c==='(')dfs(i+1,lc+1,rc,lr,rr,cur+'(');else if(c===')'&&lc>rc)dfs(i+1,lc,rc+1,lr,rr,cur+')');}dfs(0,0,0,l,r,"");return Array.from(res);}
+function solveMathExpr(d) { let [num,t]=d,res=[];function h(idx,path,val,last){if(idx===num.length){if(val===t)res.push(path);return;}for(let i=idx;i<num.length;i++){if(i!==idx&&num[idx]==='0')break;let s=num.substring(idx,i+1),n=parseInt(s);if(idx===0)h(i+1,s,n,n);else{h(i+1,path+"+"+s,val+n,n);h(i+1,path+"-"+s,val-n,-n);h(i+1,path+"*"+s,val-last+last*n,last*n);}}}h(0,"",0,0);return res;}
+function solveStock(p, k) { if(k==="unlimited"||2*k>=p.length){let r=0;for(let i=1;i<p.length;i++)r+=Math.max(0,p[i]-p[i-1]);return r;}let dp=Array(k+1).fill(0).map(()=>Array(p.length).fill(0));for(let i=1;i<=k;i++){let m=-p[0];for(let j=1;j<p.length;j++){dp[i][j]=Math.max(dp[i][j-1],p[j]+m);m=Math.max(m,dp[i-1][j]-p[j]);}}return dp[k][p.length-1];}
+function solveHammingEncode(n) { let b=n.toString(2).split("").map(Number),m=b.length,r=0;while((1<<r)<m+r+1)r++;let out=Array(m+r+1).fill(0),j=0;for(let i=1;i<out.length;i++)if((i&(i-1))!==0)out[i]=b[j++];for(let i=0;i<r;i++){let p=1<<i,par=0;for(let k=p;k<out.length;k++)if((k&p)!==0)par^=out[k];out[p]=par;}let t=0;for(let x of out)t^=x;out[0]=t;return out.join("");}
+function solveHammingDecode(d) { let b=d.split("").map(Number),n=b.length,e=0;for(let i=0;i<n;i++)if(b[i])e^=i;if(e!==0)b[e]^=1;let out=[];for(let i=1;i<n;i++)if((i&(i-1))!==0)out.push(b[i]);return parseInt(out.join(""),2);}

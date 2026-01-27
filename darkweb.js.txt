@@ -1,0 +1,107 @@
+/**
+ * @file darkweb.js
+ * @version 2.6
+ * @description DARKWEB AUTO-BUYER
+ * * Added "Current Funds" display for better visibility.
+ * * @date 2026-01-27
+ */
+
+/** @param {NS} ns **/
+export async function main(ns) {
+    ns.disableLog("ALL");
+    ns.ui.openTail();
+    
+    const CHAR_WIDTH = 50;
+    const WINDOW_WIDTH = 500;
+    const spinner = ["|", "/", "-", "\\"];
+    let tick = 0;
+    
+    const programs = [
+        { name: "BruteSSH.exe", cost: 500000 },
+        { name: "FTPCrack.exe", cost: 1500000 },
+        { name: "relaySMTP.exe", cost: 5000000 },
+        { name: "HTTPWorm.exe", cost: 30000000 },
+        { name: "SQLInject.exe", cost: 250000000 }
+    ];
+
+    while (true) {
+        let money = ns.getServerMoneyAvailable("home");
+        let homeStats = ns.getServer("home");
+        let threshold = (homeStats.maxRam * 150000) + (homeStats.cpuCores * 5000000);
+        let surplus = money - threshold;
+        
+        let nextTarget = "ALL OWNED";
+        let status = "IDLE";
+        let statusColor = "\u001b[30m"; 
+        let targetCost = 0;
+
+        let hasTor = ns.scan("home").includes("darkweb");
+        if (!hasTor) {
+            nextTarget = "Tor Router"; targetCost = 200000;
+            if (surplus >= targetCost) {
+                status = "BUYING..."; statusColor = "\u001b[32m";
+                if (injectTerminalCommand("buy Tor")) { ns.toast("AUTO-BUY: Tor", "success", 5000); await ns.sleep(1000); }
+                else { status = "TERMINAL 404"; statusColor = "\u001b[31m"; }
+            } else { status = "SAVING..."; statusColor = "\u001b[33m"; }
+        } else {
+            for (let prog of programs) {
+                if (!ns.fileExists(prog.name, "home")) {
+                    nextTarget = prog.name; targetCost = prog.cost;
+                    if (surplus >= prog.cost) {
+                        status = "BUYING..."; statusColor = "\u001b[32m";
+                        if (injectTerminalCommand(`buy ${prog.name}`)) { ns.toast(`AUTO-BUY: ${prog.name}`, "success", 5000); await ns.sleep(1000); }
+                        else { status = "TERMINAL 404"; statusColor = "\u001b[31m"; }
+                    } else { status = "SAVING..."; statusColor = "\u001b[33m"; }
+                    break; 
+                }
+            }
+        }
+
+        ns.clearLog();
+        let spinChar = spinner[tick % spinner.length];
+        
+        printBorder(ns, CHAR_WIDTH);
+        printLine(ns, `DARKWEB AUTO-BUYER v2.6 [${spinChar}]`, "", "", CHAR_WIDTH);
+        printBorder(ns, CHAR_WIDTH, "├", "┤");
+        
+        // --- NEW LINE ADDED HERE ---
+        printLine(ns, "Current Funds:", `$${ns.formatNumber(money)}`, "", CHAR_WIDTH);
+        printLine(ns, "Safety Threshold:", `$${ns.formatNumber(threshold)}`, "", CHAR_WIDTH);
+        printLine(ns, "Available Surplus:", `$${ns.formatNumber(Math.max(0, surplus))}`, "", CHAR_WIDTH);
+        printBorder(ns, CHAR_WIDTH, "├", "┤");
+
+        if (nextTarget === "ALL OWNED") {
+            printLine(ns, "SYSTEM FULLY UPGRADED", "", "", CHAR_WIDTH);
+            printLine(ns, "No further programs needed.", "", "", CHAR_WIDTH);
+        } else {
+            printLine(ns, "NEXT GOAL:", nextTarget, "", CHAR_WIDTH);
+            printLine(ns, "COST:", `$${ns.formatNumber(targetCost)}`, "", CHAR_WIDTH);
+            printBorder(ns, CHAR_WIDTH, "├", "┤");
+            printLine(ns, "ACTION:", status, statusColor, CHAR_WIDTH);
+        }
+
+        printBorder(ns, CHAR_WIDTH, "└", "┘");
+        ns.ui.resizeTail(WINDOW_WIDTH, 340); // Adjusted height
+        tick++;
+        await ns.sleep(200); 
+    }
+}
+
+function injectTerminalCommand(command) {
+    const terminalInput = document.getElementById("terminal-input");
+    if (!terminalInput) return false;
+    terminalInput.value = command;
+    const handler = Object.keys(terminalInput)[1];
+    terminalInput[handler].onChange({target: terminalInput});
+    terminalInput[handler].onKeyDown({keyCode: 13, preventDefault: () => null});
+    return true;
+}
+
+function printLine(ns, left, right, colorCode = "", width) {
+    let lStr = String(left); let rStr = String(right);
+    let padding = (width - 4) - lStr.length - rStr.length;
+    if (padding < 1) padding = 1;
+    let filler = " ".repeat(padding);
+    ns.print(`│ ${lStr}${filler}${colorCode}${rStr}\u001b[0m │`);
+}
+function printBorder(ns, width, left = "┌", right = "┐") { ns.print(`${left}${"─".repeat(width - 2)}${right}`); }
