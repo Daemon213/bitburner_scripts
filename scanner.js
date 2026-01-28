@@ -81,7 +81,7 @@ export async function main(ns) {
         
         // Auto-Resize
         let totalLines = 9 + visibleRows;
-        ns.ui.resizeTail(WINDOW_WIDTH, (totalLines * 23) + 40);
+        ns.ui.resizeTail(WINDOW_WIDTH, (totalLines * 23) + 36);
 
         tick++;
         await ns.sleep(200); 
