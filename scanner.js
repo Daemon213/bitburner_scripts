@@ -32,7 +32,7 @@ export async function main(ns) {
         
         // Header
         printBorder(ns, CHAR_WIDTH);
-        printTitle(ns, `TARGET LIST [${spinChar}]`, CHAR_WIDTH);
+        printTitle(ns, `TARGET LIST v1.2 [${spinChar}]`, CHAR_WIDTH);
         printBorder(ns, CHAR_WIDTH, "├", "┤");
         
         // Column Headers (Updated with NOW $)
