@@ -200,7 +200,7 @@ export async function main(ns) {
     let spinChar = spinner[tick % spinner.length];
 
     printBorder(ns, CHAR_WIDTH);
-    let ramStr = ns.formatRam(totalNetworkRam, 0);
+    let ramStr = ns.format.ram(totalNetworkRam, 0);
     let utilPct = metrics.ramUtilization.toFixed(1);
     printTitle(ns, `HYDRA v13.2 [${spinChar}] RAM: ${ramStr} (${utilPct}%)`, CHAR_WIDTH);
     printBorder(ns, CHAR_WIDTH, "├", "┤");
@@ -231,7 +231,7 @@ export async function main(ns) {
         color = "\u001b[32m";
       }
 
-      let moneyStr = `${ns.formatNumber(live.currentMoney)} / ${ns.formatNumber(cached.maxMoney)} (${moneyPct.toFixed(0)}%)`;
+      let moneyStr = `${ns.format.number(live.currentMoney)} / ${ns.format.number(cached.maxMoney)} (${moneyPct.toFixed(0)}%)`;
       let secStr = "+" + secDiff.toFixed(1);
 
       printRow(ns, target, moneyStr, secStr, status, color);
@@ -340,8 +340,8 @@ export async function main(ns) {
 
     // 7. FOOTER STATS
     printBorder(ns, CHAR_WIDTH, "├", "┤");
-    printTitle(ns, `INCOME: ${ns.formatNumber(ns.getTotalScriptIncome()[0])}/sec`, CHAR_WIDTH);
-    printTitle(ns, `EXP:    ${ns.formatNumber(ns.getTotalScriptExpGain())}/sec`, CHAR_WIDTH);
+    printTitle(ns, `INCOME: ${ns.format.number(ns.getTotalScriptIncome()[0])}/sec`, CHAR_WIDTH);
+    printTitle(ns, `EXP:    ${ns.format.number(ns.getTotalScriptExpGain())}/sec`, CHAR_WIDTH);
     let successRate = metrics.totalBatches > 0 ? 
       ((metrics.successfulBatches / metrics.totalBatches) * 100).toFixed(1) : "0.0";
     printTitle(ns, `BATCH: ${metrics.successfulBatches}/${metrics.totalBatches} (${successRate}%)`, CHAR_WIDTH);
