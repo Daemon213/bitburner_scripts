@@ -31,7 +31,7 @@ export async function main(ns) {
     let nextTarget = "COMPLETED";
     let targetCost = 0;
     let ownedCount = 0;
-    let hasTor = ns.scan("home").includes("darkweb");
+    let hasTor = ownsTorRouter(ns);
 
     for (let p of programs) {
       if (ns.fileExists(p.name, "home")) {
@@ -75,10 +75,13 @@ export async function main(ns) {
       }
       
       if (money >= totalNeeded) {
-        let cmd = nextTarget === "Tor Router" ? "buy Tor" : `buy ${nextTarget}`;
-        if (injectTerminalCommand(cmd)) {
-          ns.toast(`Purchased ${nextTarget}`, "success");
-          await ns.sleep(2000); 
+        if (tryPurchase(ns, nextTarget)) {
+          await ns.sleep(2000);
+          const gotTor = nextTarget === "Tor Router" && ownsTorRouter(ns);
+          const gotProg = nextTarget !== "Tor Router" && ns.fileExists(nextTarget, "home");
+          if (gotTor || gotProg) {
+            ns.toast(`Purchased ${nextTarget}`, "success");
+          }
         }
       }
     } else {
@@ -98,10 +101,44 @@ export async function main(ns) {
   }
 }
 
+function ownsTorRouter(ns) {
+  try {
+    if (ns.serverExists("darkweb")) return true;
+  } catch (_) { /* ignore */ }
+
+  try {
+    const player = ns.getPlayer();
+    if (player.hasTorRouter || player.tor) return true;
+  } catch (_) { /* ignore */ }
+
+  for (const s of ns.scan("home")) {
+    if (s === "darkweb") return true;
+    try {
+      if (ns.getServer(s).hostname === "darkweb") return true;
+    } catch (_) { /* ignore */ }
+  }
+  return false;
+}
+
+function tryPurchase(ns, nextTarget) {
+  if (nextTarget === "Tor Router") {
+    try {
+      if (ns.singularity.purchaseTor()) return true;
+    } catch (_) { /* singularity not available */ }
+    return injectTerminalCommand("buy TOR router");
+  }
+
+  try {
+    if (ns.singularity.purchaseProgram(nextTarget)) return true;
+  } catch (_) { /* singularity not available */ }
+  return injectTerminalCommand(`home; connect darkweb; buy ${nextTarget}; home`);
+}
+
 function injectTerminalCommand(command) {
   const tIn = document.getElementById("terminal-input");
   if (!tIn) return false;
   const handler = Object.keys(tIn).find(k => k.startsWith("__reactProps"));
+  if (!handler) return false;
   tIn.value = command;
   tIn[handler].onChange({ target: tIn });
   tIn[handler].onKeyDown({ key: 'Enter', keyCode: 13, which: 13, preventDefault: () => null });
