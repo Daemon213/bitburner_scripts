@@ -31,7 +31,7 @@ export async function main(ns) {
     let nextTarget = "COMPLETED";
     let targetCost = 0;
     let ownedCount = 0;
-    let hasTor = ns.scan("home").includes("darkweb");
+    let hasTor = ownsTorRouter(ns);
 
     for (let p of programs) {
       if (ns.fileExists(p.name, "home")) {
@@ -54,13 +54,13 @@ export async function main(ns) {
     printBorder(ns, CHAR_WIDTH);
     printLine(ns, `DARKWEB ADVISOR v4.3 [${spinChar}]`, "", "", CHAR_WIDTH);
     printBorder(ns, CHAR_WIDTH, "├", "┤");
-    printLine(ns, "Current Funds:", `$${ns.formatNumber(money)}`, "", CHAR_WIDTH);
-    printLine(ns, "Priority Floor:", `$${ns.formatNumber(totalNeeded)}`, "", CHAR_WIDTH);
+    printLine(ns, "Current Funds:", `$${ns.format.number(money)}`, "", CHAR_WIDTH);
+    printLine(ns, "Priority Floor:", `$${ns.format.number(totalNeeded)}`, "", CHAR_WIDTH);
     printBorder(ns, CHAR_WIDTH, "├", "┤");
 
     if (nextTarget !== "COMPLETED") {
       printLine(ns, "GOAL:", nextTarget, "", CHAR_WIDTH);
-      printLine(ns, "COST:", `$${ns.formatNumber(targetCost)}`, "", CHAR_WIDTH);
+      printLine(ns, "COST:", `$${ns.format.number(targetCost)}`, "", CHAR_WIDTH);
       printBorder(ns, CHAR_WIDTH, "├", "┤");
 
       if (money >= totalNeeded) {
@@ -70,15 +70,18 @@ export async function main(ns) {
       } else {
         printLine(ns, "ACTION:", "SAVING", "\u001B[33m", CHAR_WIDTH);
         // CONSOLIDATED LINE: Need and Progress combined
-        let needStr = `$${ns.formatNumber(totalNeeded - money)}`;
+        let needStr = `$${ns.format.number(totalNeeded - money)}`;
         printLine(ns, `Need: ${needStr}`, `Prog: ${ownedCount}/10`, "", CHAR_WIDTH);
       }
       
       if (money >= totalNeeded) {
-        let cmd = nextTarget === "Tor Router" ? "buy Tor" : `buy ${nextTarget}`;
-        if (injectTerminalCommand(cmd)) {
-          ns.toast(`Purchased ${nextTarget}`, "success");
-          await ns.sleep(2000); 
+        if (tryPurchase(ns, nextTarget)) {
+          await ns.sleep(2000);
+          const gotTor = nextTarget === "Tor Router" && ownsTorRouter(ns);
+          const gotProg = nextTarget !== "Tor Router" && ns.fileExists(nextTarget, "home");
+          if (gotTor || gotProg) {
+            ns.toast(`Purchased ${nextTarget}`, "success");
+          }
         }
       }
     } else {
@@ -98,10 +101,44 @@ export async function main(ns) {
   }
 }
 
+function ownsTorRouter(ns) {
+  try {
+    if (ns.serverExists("darkweb")) return true;
+  } catch (_) { /* ignore */ }
+
+  try {
+    const player = ns.getPlayer();
+    if (player.hasTorRouter || player.tor) return true;
+  } catch (_) { /* ignore */ }
+
+  for (const s of ns.scan("home")) {
+    if (s === "darkweb") return true;
+    try {
+      if (ns.getServer(s).hostname === "darkweb") return true;
+    } catch (_) { /* ignore */ }
+  }
+  return false;
+}
+
+function tryPurchase(ns, nextTarget) {
+  if (nextTarget === "Tor Router") {
+    try {
+      if (ns.singularity.purchaseTor()) return true;
+    } catch (_) { /* singularity not available */ }
+    return injectTerminalCommand("buy TOR router");
+  }
+
+  try {
+    if (ns.singularity.purchaseProgram(nextTarget)) return true;
+  } catch (_) { /* singularity not available */ }
+  return injectTerminalCommand(`home; connect darkweb; buy ${nextTarget}; home`);
+}
+
 function injectTerminalCommand(command) {
   const tIn = document.getElementById("terminal-input");
   if (!tIn) return false;
   const handler = Object.keys(tIn).find(k => k.startsWith("__reactProps"));
+  if (!handler) return false;
   tIn.value = command;
   tIn[handler].onChange({ target: tIn });
   tIn[handler].onKeyDown({ key: 'Enter', keyCode: 13, which: 13, preventDefault: () => null });
