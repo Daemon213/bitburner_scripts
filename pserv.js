@@ -1,6 +1,7 @@
 /** * @file pserv.js
- * @version 3.7
+ * @version 3.8
  * @description PRIVATE SERVER FLEET MANAGER
+ * * v3.8: Fleet upgrade budget is 25% of surplus (was 10%).
  * * Update: Added Current Funds and Fleet Status tracking.
  * * Update: Scaled priority threshold for Darkweb sync.
  */
@@ -47,7 +48,7 @@ export async function main(ns) {
         // Dynamic Threshold = Base (RAM/Cores) + Priority Program Cost 
         let threshold = (homeStats.maxRam * 150000) + (homeStats.cpuCores * 5000000) + nextCost;
         let surplus = money - threshold;
-        let budget = (surplus > 0) ? surplus * 0.10 : 0; // [cite: 126]
+        let budget = (surplus > 0) ? surplus * 0.25 : 0;
 
         let currentServers = ns.cloud.getServerNames();
         let totalPservRam = 0;
@@ -64,7 +65,7 @@ export async function main(ns) {
         let spinChar = spinner[tick % spinner.length];
 
         printBorder(ns, CHAR_WIDTH);
-        printLine(ns, `FLEET MANAGER v3.7 [${spinChar}]`, "", "", CHAR_WIDTH);
+        printLine(ns, `FLEET MANAGER v3.8 [${spinChar}]`, "", "", CHAR_WIDTH);
         printBorder(ns, CHAR_WIDTH, "├", "┤");
         
         printLine(ns, "Current Funds:", `$${ns.format.number(money)}`, "", CHAR_WIDTH);

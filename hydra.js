@@ -1,9 +1,27 @@
 /**
  * @file hydra.js
- * @version 13.3
+ * @version 13.7
  * @description AUTOMATED DISTRIBUTED HACKING MANAGER - VALUE-PER-SECOND TARGETING
  * 
  * CHANGE LOG:
+ * v13.7 (2026-11-29):
+ *   - Fall back to any hackable money server when nothing meets MIN_MONEY
+ *     (post-augment Hack 1 / n00dles, instead of sitting idle)
+ * 
+ * v13.6 (2026-11-29):
+ *   - Truncate hostnames that overflow the 16-char TARGET column (millenium-fitness)
+ * 
+ * v13.5 (2026-11-29):
+ *   - Size HWGW steal up to 90% when RAM is abundant (20% batches were tiny vs PB fleets)
+ *   - Fill the weaken-time pipeline in one cycle instead of 1 batch/target/tick
+ *   - Deploy onto home first so spare home cores/RAM actually get used
+ *   - Track in-flight batches per target so restarts do not over-launch
+ * 
+ * v13.4 (2026-11-28):
+ *   - Plan HWGW deployments before exec so grow/weaken cannot launch without hack
+ *   - Kill partial launches if any exec fails
+ *   - Count only thread-quantized free RAM, excluding the target host
+ * 
  * v13.3 (2026-11-28):
  *   - Rank targets by $/s at min security (Formulas.exe when owned)
  *   - Ignore low-value servers below MIN_MONEY (drops tutorial boxes)
@@ -43,14 +61,15 @@ export async function main(ns) {
   const CHAR_WIDTH = 63;
   const WINDOW_WIDTH = 615;
   const RESERVE_RAM = 128;         // Increased reserve for safety
-  const HACK_PERCENT = 0.20;       // Stable 20% steal
-  const BATCH_WINDOW = 2500;       // Increased to 2.5 seconds for more reliable timing
+  const HACK_PERCENT = 0.20;       // Minimum steal; rises toward MAX when RAM is idle
+  const HACK_PERCENT_MAX = 0.90;
+  const BATCH_WINDOW = 2500;       // Landing gap between stacked batches
   const CACHE_TTL = 5000;
   const MIN_SECURITY_BUFFER = 3;
-  const MIN_MONEY = 1e8;           // Ignore tutorial/low-value money targets
-  const TARGET_RAM_FRACTION = 0.60; // Share of network RAM reserved for HWGW batches
-  const MAX_TARGETS = 12;
-  const MAX_CONCURRENT_BATCHES = 240;
+  const MIN_MONEY = 1e8;           // Prefer these; fall back if none are hackable
+  const TARGET_RAM_FRACTION = 0.85; // Share of network RAM reserved for HWGW batches
+  const MAX_TARGETS = 16;
+  const MAX_CONCURRENT_BATCHES = 8000;
 
   const WORKER_SCRIPT = "worker.js";
   const WORKER_RAM = 1.75;
@@ -74,14 +93,31 @@ export async function main(ns) {
     lastUpdate: Date.now()
   };
 
-  // === BATCH QUEUE (end timestamps) ===
+  // === BATCH QUEUE (end timestamps, plus per-target inflight) ===
   const batchEnds = [];
+  const batchesByTarget = new Map();
 
   function pruneBatches() {
     const now = Date.now();
     for (let i = batchEnds.length - 1; i >= 0; i--) {
       if (batchEnds[i] <= now) batchEnds.splice(i, 1);
     }
+    for (const [host, arr] of batchesByTarget) {
+      const live = arr.filter(t => t > now);
+      if (live.length) batchesByTarget.set(host, live);
+      else batchesByTarget.delete(host);
+    }
+  }
+
+  function inflightFor(host) {
+    return (batchesByTarget.get(host) || []).length;
+  }
+
+  function recordBatch(host, endAt) {
+    batchEnds.push(endAt);
+    const arr = batchesByTarget.get(host) || [];
+    arr.push(endAt);
+    batchesByTarget.set(host, arr);
   }
 
   // === SERVER CACHE ===
@@ -127,16 +163,17 @@ export async function main(ns) {
   const serverCache = new ServerCache(CACHE_TTL);
 
   // === REAL-TIME RAM CALCULATOR ===
-  function getAvailableRam(ns, servers, excludeHome = false) {
+  function getAvailableRam(ns, servers, excludeHost = null) {
     let total = 0;
     for (let s of servers) {
       if (!ns.hasRootAccess(s)) continue;
-      if (excludeHome && s === "home") continue;
+      if (excludeHost && s === excludeHost) continue;
 
       let free = ns.getServerMaxRam(s) - ns.getServerUsedRam(s);
       if (s === "home") free -= RESERVE_RAM;
 
-      total += Math.max(0, free);
+      const threads = Math.floor(Math.max(0, free) / WORKER_RAM);
+      total += threads * WORKER_RAM;
     }
     return total;
   }
@@ -196,15 +233,11 @@ export async function main(ns) {
       }
     }
 
-    let allTargets = servers
-      .filter(s => ns.hasRootAccess(s) && ns.getServerMaxMoney(s) >= MIN_MONEY)
-      .map(s => ({
-        hostname: s,
-        score: scoreTarget(ns, s, hasFormulas),
-        cached: serverCache.get(ns, s)
-      }))
-      .filter(t => t.score > 0)
-      .sort((a, b) => b.score - a.score);
+    let allTargets = collectTargets(ns, servers, hasFormulas, MIN_MONEY);
+    if (allTargets.length === 0) {
+      // Post-augment: n00dles/foodnstuff are the only legal boxes until hack XP rises
+      allTargets = collectTargets(ns, servers, hasFormulas, 1);
+    }
 
     const ramBudget = totalNetworkRam * TARGET_RAM_FRACTION;
     let usedEstimate = 0;
@@ -227,13 +260,14 @@ export async function main(ns) {
     printBorder(ns, CHAR_WIDTH);
     let ramStr = ns.format.ram(totalNetworkRam, 0);
     let utilPct = metrics.ramUtilization.toFixed(1);
-    printTitle(ns, `HYDRA v13.3 [${spinChar}] RAM: ${ramStr} (${utilPct}%)`, CHAR_WIDTH);
+    printTitle(ns, `HYDRA v13.7 [${spinChar}] RAM: ${ramStr} (${utilPct}%)`, CHAR_WIDTH);
     printBorder(ns, CHAR_WIDTH, "├", "┤");
 
     printRow(ns, "TARGET", "CASH (Avail / Max)", "SEC+", "ACT", "");
     printBorder(ns, CHAR_WIDTH, "├", "┤");
 
-    // 5. EXECUTE OPERATIONS FOR EACH TARGET
+    // 5. RENDER, THEN DEPLOY (two passes so primed targets can share RAM)
+    const rows = [];
     for (let targetData of activeTargets) {
       const target = targetData.hostname;
       const cached = targetData.cached;
@@ -260,8 +294,8 @@ export async function main(ns) {
       let secStr = "+" + secDiff.toFixed(1);
 
       printRow(ns, target, moneyStr, secStr, status, color);
+      rows.push({ target, cached, live, status, moneyPct });
 
-      // Deploy scripts
       if (hasWorker) {
         if (!ns.fileExists(WORKER_SCRIPT, target)) {
           await ns.scp(WORKER_SCRIPT, target, "home");
@@ -274,20 +308,20 @@ export async function main(ns) {
           }
         }
       }
+    }
 
+    const primed = rows.filter(r => r.status === "HACK" && r.moneyPct >= 90);
+    const primedCount = Math.max(1, primed.length);
+    const deployOrder = { HACK: 0, WEAK: 1, GROW: 2, IDLE: 3 };
+    rows.sort((a, b) => (deployOrder[a.status] ?? 9) - (deployOrder[b.status] ?? 9));
+
+    for (const row of rows) {
+      const { target, cached, live, status, moneyPct } = row;
       pruneBatches();
-      if (batchEnds.length >= MAX_CONCURRENT_BATCHES) {
-        metrics.skippedBatches++;
-        continue;
-      }
 
       if (status === "HACK" && moneyPct >= 90 && hasWorker) {
-        const availRam = getAvailableRam(ns, servers);
-        const batchSuccess = executeBatchGuaranteed(ns, target, cached, live, servers, availRam);
-
-        if (batchSuccess) {
-          batchEnds.push(Date.now() + cached.weakenTime + BATCH_WINDOW);
-        } else {
+        const launched = launchPrimedBatches(ns, target, cached, live, servers, hasFormulas, primedCount);
+        if (launched === 0 && inflightFor(target) === 0) {
           executeSimpleOperation(ns, target, 'h', servers);
           metrics.simpleOps++;
         }
@@ -346,10 +380,22 @@ export async function main(ns) {
 
   // === TARGET SCORING ===
 
+  function collectTargets(ns, servers, hasFormulas, minMoney) {
+    return servers
+      .filter(s => ns.hasRootAccess(s) && ns.getServerMaxMoney(s) >= minMoney)
+      .map(s => ({
+        hostname: s,
+        score: scoreTarget(ns, s, hasFormulas),
+        cached: serverCache.get(ns, s)
+      }))
+      .filter(t => t.score > 0)
+      .sort((a, b) => b.score - a.score);
+  }
+
   /** Rank a primed server by expected $/s. Ignores live growth/min-sec multipliers. */
   function scoreTarget(ns, hostname, hasFormulas) {
     const maxMoney = ns.getServerMaxMoney(hostname);
-    if (maxMoney < MIN_MONEY) return 0;
+    if (maxMoney <= 0) return 0;
     if (ns.getServerRequiredHackingLevel(hostname) > ns.getHackingLevel()) return 0;
 
     if (hasFormulas) {
@@ -400,69 +446,116 @@ export async function main(ns) {
 
   // === GUARANTEED BATCH EXECUTION ===
 
-  /** Execute batch ONLY if we can guarantee all threads fit */
-  function executeBatchGuaranteed(ns, target, cached, live, servers, availableRam) {
-    try {
-      const hackAmount = Math.min(cached.maxMoney * HACK_PERCENT, live.currentMoney * 0.9);
-      let hackThreads = Math.max(1, Math.floor(ns.hackAnalyzeThreads(target, hackAmount)));
+  function sizeHwGw(ns, target, cached, live, hackPercent, hasFormulas) {
+    let hackThreads;
+    let growThreads;
 
-      const growthNeeded = 1 / (1 - HACK_PERCENT);
-      let growThreads = Math.max(1, Math.ceil(ns.growthAnalyze(target, growthNeeded)));
-
-      const hackSecIncrease = hackThreads * 0.002;
-      const growSecIncrease = growThreads * 0.004;
-      let weakenThreads1 = Math.max(1, Math.ceil(hackSecIncrease / 0.05));
-      let weakenThreads2 = Math.max(1, Math.ceil(growSecIncrease / 0.05));
-
-      const totalThreadsNeeded = weakenThreads1 + weakenThreads2 + growThreads + hackThreads;
-      const ramNeeded = totalThreadsNeeded * WORKER_RAM;
-
-      if (ramNeeded > availableRam) {
-        const scaleFactor = availableRam / ramNeeded;
-
-        if (scaleFactor < 0.5) {
-          metrics.skippedBatches++;
-          return false;
-        }
-
-        hackThreads = Math.max(1, Math.floor(hackThreads * scaleFactor));
-        growThreads = Math.max(1, Math.floor(growThreads * scaleFactor));
-        weakenThreads1 = Math.max(1, Math.floor(weakenThreads1 * scaleFactor));
-        weakenThreads2 = Math.max(1, Math.floor(weakenThreads2 * scaleFactor));
-      }
-
-      const delays = {
-        w1: 0,
-        w2: BATCH_WINDOW * 0.25,
-        g: cached.weakenTime - cached.growTime + (BATCH_WINDOW * 0.5),
-        h: cached.weakenTime - cached.hackTime + (BATCH_WINDOW * 0.75)
-      };
-
-      const deployed = deployThreadsStrict(ns, target, [
-        { op: 'w', threads: weakenThreads1, delay: delays.w1 },
-        { op: 'w', threads: weakenThreads2, delay: delays.w2 },
-        { op: 'g', threads: growThreads, delay: delays.g },
-        { op: 'h', threads: hackThreads, delay: delays.h }
-      ], servers);
-
-      if (deployed) {
-        metrics.successfulBatches++;
-        metrics.totalBatches++;
-        return true;
-      } else {
-        metrics.failedBatches++;
-        metrics.totalBatches++;
-        return false;
-      }
-    } catch (error) {
-      metrics.failedBatches++;
-      metrics.totalBatches++;
-      return false;
+    if (hasFormulas) {
+      const server = ns.getServer(target);
+      const player = ns.getPlayer();
+      server.hackDifficulty = Math.max(server.minDifficulty, live.currentSec);
+      server.moneyAvailable = server.moneyMax;
+      const hp = ns.formulas.hacking.hackPercent(server, player);
+      hackThreads = Math.max(1, Math.floor(hackPercent / Math.max(hp, 1e-12)));
+      server.moneyAvailable = server.moneyMax * (1 - hackPercent);
+      growThreads = Math.max(1, Math.ceil(ns.formulas.hacking.growThreads(server, player, server.moneyMax)));
+    } else {
+      const hackAmount = Math.min(cached.maxMoney * hackPercent, live.currentMoney * 0.99);
+      hackThreads = Math.floor(ns.hackAnalyzeThreads(target, hackAmount));
+      if (!Number.isFinite(hackThreads) || hackThreads < 1) hackThreads = 1;
+      growThreads = Math.ceil(ns.growthAnalyze(target, 1 / Math.max(1 - hackPercent, 0.05)));
+      if (!Number.isFinite(growThreads) || growThreads < 1) growThreads = 1;
     }
+
+    const weakenThreads1 = Math.max(1, Math.ceil((hackThreads * 0.002) / 0.05));
+    const weakenThreads2 = Math.max(1, Math.ceil((growThreads * 0.004) / 0.05));
+    const ramNeeded = (hackThreads + growThreads + weakenThreads1 + weakenThreads2) * WORKER_RAM;
+    return { hackThreads, growThreads, weakenThreads1, weakenThreads2, ramNeeded, hackPercent };
+  }
+
+  function pickBatch(ns, target, cached, live, hasFormulas, ramBudget) {
+    const percents = [HACK_PERCENT, 0.35, 0.50, 0.70, HACK_PERCENT_MAX];
+    let best = null;
+    for (const p of percents) {
+      const batch = sizeHwGw(ns, target, cached, live, p, hasFormulas);
+      if (!Number.isFinite(batch.ramNeeded) || batch.ramNeeded <= 0) continue;
+      if (batch.ramNeeded <= ramBudget) best = batch;
+      else if (!best) best = batch;
+    }
+    return best;
+  }
+
+  function deployOneBatch(ns, target, cached, batch, servers, extraDelay) {
+    const delays = {
+      w1: extraDelay,
+      w2: extraDelay + BATCH_WINDOW * 0.25,
+      g: extraDelay + cached.weakenTime - cached.growTime + (BATCH_WINDOW * 0.5),
+      h: extraDelay + cached.weakenTime - cached.hackTime + (BATCH_WINDOW * 0.75)
+    };
+
+    return deployThreadsStrict(ns, target, [
+      { op: 'w', threads: batch.weakenThreads1, delay: Math.max(0, delays.w1) },
+      { op: 'w', threads: batch.weakenThreads2, delay: Math.max(0, delays.w2) },
+      { op: 'g', threads: batch.growThreads, delay: Math.max(0, delays.g) },
+      { op: 'h', threads: batch.hackThreads, delay: Math.max(0, delays.h) }
+    ], servers);
+  }
+
+  /** Stack as many spaced HWGW batches as RAM and weaken-time allow. */
+  function launchPrimedBatches(ns, target, cached, live, servers, hasFormulas, primedCount) {
+    const avail = getAvailableRam(ns, servers, target);
+    const ramBudget = Math.max(WORKER_RAM * 4, (avail * TARGET_RAM_FRACTION) / primedCount);
+    const batch = pickBatch(ns, target, cached, live, hasFormulas, ramBudget);
+    if (!batch) {
+      metrics.skippedBatches++;
+      return 0;
+    }
+
+    if (batch.ramNeeded > avail) {
+      const scaleFactor = avail / batch.ramNeeded;
+      if (scaleFactor < 0.5) {
+        metrics.skippedBatches++;
+        return 0;
+      }
+      batch.hackThreads = Math.max(1, Math.floor(batch.hackThreads * scaleFactor));
+      batch.growThreads = Math.max(1, Math.floor(batch.growThreads * scaleFactor));
+      batch.weakenThreads1 = Math.max(1, Math.floor(batch.weakenThreads1 * scaleFactor));
+      batch.weakenThreads2 = Math.max(1, Math.floor(batch.weakenThreads2 * scaleFactor));
+      batch.ramNeeded = (batch.hackThreads + batch.growThreads + batch.weakenThreads1 + batch.weakenThreads2) * WORKER_RAM;
+    }
+
+    const pipeline = Math.max(1, Math.floor(cached.weakenTime / BATCH_WINDOW));
+    const already = inflightFor(target);
+    const ramCopies = Math.max(0, Math.floor(getAvailableRam(ns, servers, target) / batch.ramNeeded));
+    const slots = Math.max(0, MAX_CONCURRENT_BATCHES - batchEnds.length);
+    const copies = Math.min(pipeline - already, ramCopies, slots);
+    if (copies <= 0) {
+      if (already === 0) metrics.skippedBatches++;
+      return 0;
+    }
+
+    let launched = 0;
+    for (let i = 0; i < copies; i++) {
+      pruneBatches();
+      if (batchEnds.length >= MAX_CONCURRENT_BATCHES) break;
+      if (getAvailableRam(ns, servers, target) < batch.ramNeeded) break;
+
+      const extraDelay = (already + i) * BATCH_WINDOW;
+      const ok = deployOneBatch(ns, target, cached, batch, servers, extraDelay);
+      metrics.totalBatches++;
+      if (!ok) {
+        metrics.failedBatches++;
+        break;
+      }
+      metrics.successfulBatches++;
+      recordBatch(target, Date.now() + cached.weakenTime + extraDelay + BATCH_WINDOW);
+      launched++;
+    }
+    return launched;
   }
 
   function executeGrowBatchGuaranteed(ns, target, cached, servers) {
-    const availRam = getAvailableRam(ns, servers);
+    const availRam = getAvailableRam(ns, servers, target);
     const live = serverCache.getLive(ns, target);
     const current = Math.max(live.currentMoney, 1);
     const ratio = Math.max(1.01, cached.maxMoney / current);
@@ -482,7 +575,7 @@ export async function main(ns) {
   }
 
   function executeWeakenBatchGuaranteed(ns, target, servers) {
-    const availRam = getAvailableRam(ns, servers);
+    const availRam = getAvailableRam(ns, servers, target);
     const live = serverCache.getLive(ns, target);
     const cached = serverCache.get(ns, target);
     const secDiff = Math.max(0, live.currentSec - cached.minSec);
@@ -517,46 +610,45 @@ export async function main(ns) {
     }
   }
 
-  /** STRICT deployment - checks RAM before EVERY thread deployment */
+  /** Plan every exec, then launch only if the full HWGW set fits. */
   function deployThreadsStrict(ns, target, operations, servers) {
-    let deployableServers = servers.filter(s => {
-      if (!ns.hasRootAccess(s)) return false;
-      if (s === target) return false;
-      return ns.getServerMaxRam(s) > 0;
+    const hosts = [];
+    for (const s of servers) {
+      if (!ns.hasRootAccess(s) || s === target) continue;
+      if (ns.getServerMaxRam(s) <= 0) continue;
+      let free = ns.getServerMaxRam(s) - ns.getServerUsedRam(s);
+      if (s === "home") free -= RESERVE_RAM;
+      hosts.push({ server: s, free: Math.max(0, free) });
+    }
+    hosts.sort((a, b) => {
+      if (a.server === "home" && b.server !== "home") return -1;
+      if (b.server === "home" && a.server !== "home") return 1;
+      return b.free - a.free;
     });
 
-    deployableServers.sort((a, b) => {
-      let freeA = ns.getServerMaxRam(a) - ns.getServerUsedRam(a);
-      let freeB = ns.getServerMaxRam(b) - ns.getServerUsedRam(b);
-      if (a === "home") freeA -= RESERVE_RAM;
-      if (b === "home") freeB -= RESERVE_RAM;
-      return freeB - freeA;
-    });
-
-    for (let op of operations) {
+    const plan = [];
+    for (const op of operations) {
       let remaining = op.threads;
-
-      for (let server of deployableServers) {
+      for (const slot of hosts) {
         if (remaining <= 0) break;
-
-        let free = ns.getServerMaxRam(server) - ns.getServerUsedRam(server);
-        if (server === "home") free -= RESERVE_RAM;
-
-        let threadsHere = Math.min(remaining, Math.floor(free / WORKER_RAM));
+        const threadsHere = Math.min(remaining, Math.floor(slot.free / WORKER_RAM));
         if (threadsHere > 0) {
-          const pid = ns.exec(WORKER_SCRIPT, server, threadsHere, op.op, target, op.delay);
-
-          if (pid === 0) {
-            return false;
-          }
-
+          plan.push({ server: slot.server, threads: threadsHere, op: op.op, delay: op.delay });
+          slot.free -= threadsHere * WORKER_RAM;
           remaining -= threadsHere;
         }
       }
+      if (remaining > 0) return false;
+    }
 
-      if (remaining > 0) {
+    const launched = [];
+    for (const job of plan) {
+      const pid = ns.exec(WORKER_SCRIPT, job.server, job.threads, job.op, target, job.delay);
+      if (pid === 0) {
+        for (const p of launched) ns.kill(p.pid);
         return false;
       }
+      launched.push({ pid });
     }
 
     return true;
@@ -600,11 +692,17 @@ export async function main(ns) {
     return (num + (suffixes[i] || " ")).padEnd(6);
   }
 
+  function fitWidth(text, width) {
+    const s = String(text);
+    if (s.length <= width) return s.padEnd(width);
+    return s.slice(0, Math.max(1, width - 1)) + ".";
+  }
+
   function printRow(ns, c1, c2, c3, c4, color) {
-    let s1 = String(c1).padEnd(16);
-    let s2 = String(c2).padEnd(24);
-    let s3 = String(c3).padEnd(6);
-    let s4 = String(c4).padEnd(4);
+    let s1 = fitWidth(c1, 16);
+    let s2 = fitWidth(c2, 24);
+    let s3 = fitWidth(c3, 6);
+    let s4 = fitWidth(c4, 4);
 
     if (color) {
       ns.print(`│ ${s1} | ${s2} | ${s3} | ${color}${s4}\u001b[0m │`);

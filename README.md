@@ -12,7 +12,7 @@ The **Hydra Botnet Manager** is a comprehensive automation framework for Bitburn
 ## Features
 
 - **Automated Network Exploitation**: Scan, root, and deploy scripts across all reachable servers
-- **Dynamic Target Selection**: Prioritizes targets based on hacking level and available network resources
+- **Dynamic Target Selection**: Ranks rooted servers by expected $/s (Formulas.exe when owned); prefers `$100m+` hosts, falls back to n00dles-class boxes after an augment install
 - **Intelligent Resource Management**: Coordinates Hacknet nodes and cloud servers with priority-based budgeting
 - **Darkweb Integration**: Automatically purchases port opener tools and critical programs
 - **Contract Solver**: Detects and solves coding contracts with skill-based filtering
@@ -34,6 +34,25 @@ The startup script will automatically launch all modules and position their wind
 
 ---
 
+## Bitburner 3.0
+
+These scripts target **Bitburner v3.0.0**. Notable API mappings:
+
+| Removed | Replacement |
+|---------|-------------|
+| `ns.formatNumber` / `ns.formatRam` | `ns.format.number` / `ns.format.ram` |
+| `ns.getPurchasedServerLimit` | `ns.cloud.getServerLimit` |
+| `ns.getPurchasedServers` | `ns.cloud.getServerNames` |
+| `ns.getPurchasedServerCost` | `ns.cloud.getServerCost` |
+| `ns.purchaseServer` | `ns.cloud.purchaseServer` |
+| `ns.getPurchasedServerUpgradeCost` | `ns.cloud.getServerUpgradeCost` |
+| `ns.upgradePurchasedServer` | `ns.cloud.upgradeServer` |
+| `ns.getPurchasedServerMaxRam` | `ns.cloud.getRamLimit` |
+
+`ns.scan()` may return IPs. Do not treat a missing `"darkweb"` string as “no TOR.”
+
+---
+
 ## Core Modules
 
 ### `startup.js`
@@ -49,43 +68,48 @@ The startup script will automatically launch all modules and position their wind
 
 ---
 
-### `hydra.js` v12.2
+### `hydra.js` v13.7
 **Primary hacking engine** - Distributed attack coordinator.
 
-- **Function**: Manages hack/grow/weaken operations across entire network
+- **Function**: Manages hack/grow/weaken operations across the rooted network
 - **Window Position**: Top-left (10, 10)
 - **Key Features**:
-  - Automatic target prioritization by max money
-  - Dynamic scaling (1 target per 512GB RAM)
-  - Real-time security/money monitoring
-  - Idle server support routing
-  - Income/XP tracking
+  - Ranks targets by $/s at min security (`ns.formulas.hacking` when Formulas.exe is owned)
+  - Prefers money targets with max ≥ `$100m` (drops n00dles when real hosts exist); if none are rooted and hackable, falls back to any money server so post-augment Hack 1 still farms XP
+  - Takes as many targets as estimated HWGW batches fit in 85% of network RAM (cap 16)
+  - Raises steal toward 90% and stacks a full weaken-time pipeline when the fleet has spare RAM
+  - Deploys onto `home` first so extra cores and free home RAM get used
+  - Preps with available RAM instead of 50-thread drips
+  - Launches a primed HWGW batch only if weaken, grow, **and** hack all fit; otherwise launches nothing
+  - Footer shows `MODE: FORMULAS` when Formulas.exe is present
 
 **Display Columns**:
 - `TARGET`: Server hostname
-- `CASH (Avail / Max)`: Current/max money with percentage
+- `CASH (Avail / Max)`: Fixed-width money (`1.000m` / `10.00m` / `100.0m`) plus padded percent
 - `SEC+`: Security level above minimum
 - `ACT`: Current action (HACK/GROW/WEAK)
 
 ---
 
-### `manager.js` v5.2
+### `manager.js` v5.3
 **Hacknet node fleet optimizer** with priority-aware budgeting.
 
-- **Function**: Manages Hacknet node purchases and upgrades
+- **Function**: Manages home RAM, Hacknet node purchases, and node upgrades
 - **Window Position**: Center-top (635, 10)
 - **Budget Logic**:
   - Protects base threshold: `(RAM × 150k) + (Cores × 5M)`
   - Reserves funds for next darkweb program
-  - Allocates 10% of surplus for node upgrades
+  - Doubles home RAM whenever cash covers the upgrade plus the next darkweb program; needs Singularity (SF-4)
+  - Allocates 10% of surplus for Hacknet while home RAM is maxed or too expensive this tick
 - **Displays**:
   - Active node count
   - Combined production rate
+  - Home RAM and next doubling cost (`MAXED` or `NEED SF-4`)
   - Current priority goal (next program to purchase)
 
 ---
 
-### `pserv.js` v3.7
+### `pserv.js` v3.8
 **Cloud server fleet manager** with synchronized budgeting.
 
 - **Function**: Purchases and upgrades cloud servers (Daemon-X series) via `ns.cloud`
@@ -93,6 +117,7 @@ The startup script will automatically launch all modules and position their wind
 - **Strategy**:
   - Buys 8GB servers until `ns.cloud.getServerLimit()` is reached
   - Upgrades lowest-RAM server when fleet is full, up to `ns.cloud.getRamLimit()`
+  - Spends 25% of surplus (cash above the safety floor) on fleet upgrades
   - Syncs priority threshold with darkweb goals
 - **Displays**:
   - Fleet status (current/max servers)
@@ -105,8 +130,11 @@ The startup script will automatically launch all modules and position their wind
 ### `darkweb.js` v4.3
 **Darkweb purchasing agent** - Auto-buys port openers and critical programs.
 
-- **Function**: Terminal injection for automated darkweb purchases
+- **Function**: Buys TOR and programs via singularity when available, otherwise terminal injection
 - **Window Position**: Center-middle (635, 400)
+- **TOR detection**: `ns.serverExists("darkweb")` and hostname checks (not `scan("home").includes("darkweb")`, which fails when scan returns IPs)
+- **TOR purchase command**: `buy TOR router` (not `buy Tor`)
+- **Programs**: `home; connect darkweb; buy <file>; home`
 - **Purchase Priority**:
   1. Tor Router ($200k)
   2. BruteSSH.exe ($500k)
@@ -129,8 +157,9 @@ The startup script will automatically launch all modules and position their wind
 ### `scanner.js` v4.0
 **Network reconnaissance dashboard** - Real-time target intel.
 
-- **Function**: Displays all hackable servers with current status
+- **Function**: Displays money servers you can currently hack (not the full network graph)
 - **Window Position**: Right-side (1145, 10)
+- **Hidden**: `home`, `Daemon-*` / `pserv-*`, hosts with `$0` max money, and hosts above your hacking level
 - **Display Columns**:
   - `TARGET`: Server name with root status indicator
   - `HACK`: Required hacking level
@@ -196,11 +225,10 @@ The startup script will automatically launch all modules and position their wind
 
 ## Helper Scripts
 
-These minimal scripts are deployed to compromised servers for distributed operations:
+Hydra deploys `worker.js` (1.75GB) to rooted hosts for timed HWGW batches. Fallback singles if worker is missing:
 
-- `simple_hack.js`: Single-function hack execution
-- `simple_grow.js`: Single-function grow execution
-- `simple_weaken.js`: Single-function weaken execution
+- `worker.js`: Combined hack/grow/weaken with optional delay
+- `simple_hack.js` / `simple_grow.js` / `simple_weaken.js`: Single-function fallbacks
 
 **RAM Cost**: 1.75GB each
 
@@ -224,7 +252,8 @@ All resource managers (manager.js, pserv.js) use synchronized priority budgeting
 
 3. **Allocate Budget**:
    ```
-   budget = surplus > 0 ? surplus × 0.10 : 0
+   manager.js  Hacknet: surplus × 0.10
+   pserv.js    Fleet:   surplus × 0.25
    ```
 
 This ensures darkweb purchases are never blocked by premature resource spending.
@@ -233,16 +262,15 @@ This ensures darkweb purchases are never blocked by premature resource spending.
 
 ### Target Selection Algorithm
 
-Hydra uses adaptive target scaling:
+Hydra ranks rooted, hackable servers with max money ≥ `$100m` by expected $/s on a **primed** server (min security, max money). If that set is empty (fresh install, Hack 1, no 2-port hosts yet), it ranks **any** rooted money server the same way so n00dles/foodnstuff still get attacked. With Formulas.exe:
 
 ```
-Max Targets = floor(Total Network RAM / 512GB)
+score = (maxMoney × 0.20 × hackChance) / (weakenTime / 1000)
 ```
 
-Targets are prioritized by:
-1. Max money capacity (descending)
-2. Security level (prioritize weakening)
-3. Money percentage (grow if <90%)
+Without Formulas.exe it falls back to `maxMoney × 0.20 / cycleTime`.
+
+It then takes targets in score order until estimated batch RAM would exceed **85%** of network RAM (cap **16**). Growth rate and min-sec are **not** extra multipliers (that was ranking n00dles over billion-dollar hosts). Once a `$100m+` host is rooted and within hacking level, tutorial boxes are dropped again.
 
 ---
 
@@ -285,10 +313,10 @@ When launched via `startup.js`, modules should ideally arrange in this layout:
 
 | Script | Version | Last Update | Key Changes |
 |--------|---------|-------------|-------------|
-| hydra.js | 12.2 | 2026-01-28 | Compacted CASH column, fixed TARGET alignment |
-| pserv.js | 3.7 | 2026-11-28 | Migrated purchased-server APIs to Bitburner 3.0 `ns.cloud` |
-| manager.js | 5.2 | - | Combined production display, priority sync |
-| darkweb.js | 4.3 | - | Consolidated status line, progress tracking |
+| hydra.js | 13.7 | 2026-11-29 | Fall back to n00dles-class targets when nothing meets the $100m floor |
+| pserv.js | 3.8 | 2026-12-01 | Fleet upgrade budget is 25% of surplus (was 10%) |
+| manager.js | 5.4 | 2026-11-29 | Buys home RAM as soon as cash covers the upgrade + next program |
+| darkweb.js | 4.3 | 2026-11-28 | TOR hostname detection; `buy TOR router`; singularity fallback |
 | scanner.js | 4.0 | 2026-01-27 | Added Current Money column |
 | contractor.js | 3.7 | - | Intelligent skill-based filtering |
 | sys_recon.js | 1.1 | 2026-11-28 | Migrated cloud fleet listing to `ns.cloud` |
@@ -301,7 +329,7 @@ When launched via `startup.js`, modules should ideally arrange in this layout:
 
 - **RAM Usage**: Core modules use ~15-20GB combined
 - **Update Frequency**: 
-  - Hydra: 200ms (critical path)
+  - Hydra: 500ms (critical path)
   - Manager/Pserv: 1-2s (resource allocation)
   - Scanner: 200ms (recon)
   - Contractor: 1s (contract scanning)
@@ -316,9 +344,17 @@ When launched via `startup.js`, modules should ideally arrange in this layout:
 **Symptom**: Startup shows "WAITING" status
 **Solution**: Free up RAM on home server (reduce manual scripts)
 
-### Darkweb Not Purchasing
-**Symptom**: Funds available but no purchase
-**Solution**: Check terminal for errors; may need manual Tor Router purchase first
+### Darkweb Keeps Buying TOR
+**Symptom**: Terminal spam `buy Tor` / `Unrecognized item: tor` even though you own TOR
+**Solution**: Use current `darkweb.js`. TOR is detected via `ns.serverExists("darkweb")`, not a raw scan string. Manual buy is `buy TOR router`.
+
+### Scanner Only Shows ~18 Targets
+**Symptom**: Recon list looks short
+**Solution**: Scanner hides `home`, cloud servers, `$0` hosts, and anything above your hacking level. Later money servers appear as skill rises.
+
+### Hydra Idle After Augment Install
+**Symptom**: Empty target list, `INCOME: 0`, `ACTIVE: 0/8000` at Hack 1
+**Solution**: Use current `hydra.js`. v13.7 farms n00dles-class servers until a `$100m+` host is rooted and hackable.
 
 ### Low Income Despite Many Targets
 **Symptom**: Income stagnant with multiple active targets
@@ -335,19 +371,22 @@ When launched via `startup.js`, modules should ideally arrange in this layout:
 ### Adjusting Reserved RAM
 In `hydra.js`, modify:
 ```javascript
-const reserveRam = 32; // Change this value
+const RESERVE_RAM = 128; // Home RAM left free for other modules
 ```
 
 ### Changing Target Scaling
 In `hydra.js`, modify:
 ```javascript
-const ramPerTarget = 512; // Increase for fewer targets, decrease for more
+const MIN_MONEY = 1e8;            // Prefer these; fall back if none are hackable
+const TARGET_RAM_FRACTION = 0.85; // Share of network RAM for HWGW batches
+const MAX_TARGETS = 16;           // Hard cap on simultaneous money targets
 ```
 
 ### Budget Allocation Rate
-In `manager.js` and `pserv.js`, modify:
+Hacknet (`manager.js`) uses 10% of surplus; the cloud fleet (`pserv.js`) uses 25%:
 ```javascript
-let budget = (surplus > 0) ? surplus * 0.10 : 0; // Change 0.10 to adjust percentage
+let displayBudget = (surplus > 0) ? surplus * 0.10 : 0; // manager.js Hacknet
+let budget = (surplus > 0) ? surplus * 0.25 : 0;        // pserv.js fleet
 ```
 
 ---
@@ -355,7 +394,7 @@ let budget = (surplus > 0) ? surplus * 0.10 : 0; // Change 0.10 to adjust percen
 ## Credits
 
 **Architecture**: Hydra Framework  
-**Version**: Production Release v12.x  
+**Version**: Production Release v13.x  
 **Game**: Bitburner v3.0.0  
 **License**: Open Source
 

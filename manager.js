@@ -4,9 +4,10 @@ export async function main(ns) {
     ns.ui.openTail();
     const CHAR_WIDTH = 50;
     const WINDOW_WIDTH = 485;
-    const WINDOW_HEIGHT = 370;
+    const WINDOW_HEIGHT = 395;
     const spinner = ["|", "/", "-", "\\"];
     let tick = 0;
+    let homeRamCapped = false;
 
     const progs = [
         { name: "BruteSSH.exe", cost: 500000 },
@@ -46,11 +47,15 @@ export async function main(ns) {
         let surplus = money - threshold;
         let displayBudget = (surplus > 0) ? surplus * 0.10 : 0; // [cite: 185]
         let workingBudget = displayBudget;
+        let homeUpgrade = homeRamCapped
+            ? { maxed: true, cost: 0, ready: false }
+            : getHomeRamUpgrade(ns, server.maxRam);
+        let buyingHomeRam = homeUpgrade.ready && money >= homeUpgrade.cost + nextCost;
 
         // --- 2. RENDER ---
         let spinChar = spinner[tick % spinner.length];
         printBorder(ns, CHAR_WIDTH);
-        printLine(ns, `RESOURCE MANAGER v5.2 [${spinChar}]`, "", "", CHAR_WIDTH);
+        printLine(ns, `RESOURCE MANAGER v5.4 [${spinChar}]`, "", "", CHAR_WIDTH);
         printBorder(ns, CHAR_WIDTH, "├", "┤");
 
         printLine(ns, "Current Funds:", `$${ns.format.number(money)}`, "", CHAR_WIDTH);
@@ -61,18 +66,32 @@ export async function main(ns) {
         // Combined Node Status
         printLine(ns, "Active Nodes:", currentNodes, "", CHAR_WIDTH); // [cite: 193]
         printLine(ns, "Combined Production:", `$${ns.format.number(totalProduction)}/s`, "", CHAR_WIDTH); // [cite: 193]
+        printLine(ns, `Home RAM: ${ns.format.ram(server.maxRam)}`, homeRamLabel(ns, homeUpgrade), "", CHAR_WIDTH);
         printLine(ns, "Total Safety Floor:", `$${ns.format.number(threshold)}`, "", CHAR_WIDTH); // [cite: 194]
         printBorder(ns, CHAR_WIDTH, "├", "┤");
 
-        let statusText = displayBudget > 0 ? "OPTIMIZING" : "PROTECTING";
-        let statusColor = displayBudget > 0 ? "\u001b[32m" : "\u001b[33m"; // [cite: 197]
+        let statusText = buyingHomeRam ? "HOME RAM" : (displayBudget > 0 ? "OPTIMIZING" : "PROTECTING");
+        let statusColor = (buyingHomeRam || displayBudget > 0) ? "\u001b[32m" : "\u001b[33m"; // [cite: 197]
         printLine(ns, "STATUS:", statusText, statusColor, CHAR_WIDTH);
         printLine(ns, `Available Budget: $${ns.format.number(displayBudget)}`, "", "", CHAR_WIDTH);
         
         printBorder(ns, CHAR_WIDTH, "└", "┘");
 
         // --- 3. AUTOMATION ---
-        if (workingBudget > 0) {
+        // Home RAM doubling beats Hacknet spend while it is still available.
+        let upgradedHome = false;
+        if (buyingHomeRam) {
+            try {
+                while (ns.getServerMoneyAvailable("home") >= ns.singularity.getUpgradeHomeRamCost() + nextCost) {
+                    if (!ns.singularity.upgradeHomeRam()) break;
+                    upgradedHome = true;
+                }
+            } catch (_) { /* singularity not available */ }
+            if (!upgradedHome && ns.getServerMoneyAvailable("home") >= homeUpgrade.cost) {
+                homeRamCapped = true; // BitNode home-RAM cap
+            }
+        }
+        if (!upgradedHome && workingBudget > 0) {
             if (currentNodes < 20 && ns.hacknet.getPurchaseNodeCost() < workingBudget) {
                 ns.hacknet.purchaseNode(); // [cite: 187]
             }
@@ -87,6 +106,29 @@ export async function main(ns) {
         tick++;
         await ns.sleep(1000); 
     }
+}
+
+const HOME_RAM_CAP = 1073741824; // 2^30 GB
+
+function getHomeRamUpgrade(ns, currentRam) {
+    if (currentRam >= HOME_RAM_CAP) {
+        return { maxed: true, cost: 0, ready: false };
+    }
+    try {
+        const cost = ns.singularity.getUpgradeHomeRamCost();
+        if (!Number.isFinite(cost) || cost <= 0) {
+            return { maxed: true, cost: 0, ready: false };
+        }
+        return { maxed: false, cost, ready: true };
+    } catch (_) {
+        return { maxed: false, cost: 0, ready: false };
+    }
+}
+
+function homeRamLabel(ns, homeUpgrade) {
+    if (homeUpgrade.maxed) return "MAXED";
+    if (!homeUpgrade.ready) return "NEED SF-4";
+    return `$${ns.format.number(homeUpgrade.cost)}`;
 }
 
 function printLine(ns, left, right, colorCode = "", width) {
